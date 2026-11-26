@@ -70,9 +70,11 @@ public class RecommenderService extends AbstractEndpointService {
                     all.addAll((List<?>) collection);
                 }
             }
-            List<Object> merged = mergeByCanonical(all, index, scope);
-            sortByScore(merged);
-            return buildResponse(merged, scope);
+            List<Object> results = outputType == OutputType.sets
+                    ? withSourcePortal(all, scope)
+                    : mergeByCanonical(all, index, scope);
+            sortByScore(results);
+            return buildResponse(results, scope);
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
             return null;
@@ -170,6 +172,18 @@ public class RecommenderService extends AbstractEndpointService {
             list.add(link);
         }
         return list;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Object> withSourcePortal(List<Object> sets, Set<String> portals) {
+        List<Object> result = new ArrayList<>();
+        for (Object obj : sets) {
+            if (!(obj instanceof Map)) continue;
+            Map<String, Object> set = new LinkedHashMap<>((Map<String, Object>) obj);
+            set.put("portal", portalNameOf(ontologyUrl(set), portals));
+            result.add(set);
+        }
+        return result;
     }
 
     private void sortByScore(List<Object> recommendations) {
