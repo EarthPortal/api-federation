@@ -40,7 +40,7 @@ public class RecommenderService extends AbstractEndpointService {
         this.artefactsService = artefactsService;
     }
 
-    public Object performRecommendation(String database, String input, String inputType, String outputType, String ontologies, String maxElementsSet, String coverageWeight, String acceptanceWeight, String detailWeight, String specializationWeight, User currentUser) {
+    public Object performRecommendation(String database, String input, InputType inputType, OutputType outputType, String ontologies, Integer maxElementsSet, Double coverageWeight, Double acceptanceWeight, Double detailWeight, Double specializationWeight, User currentUser) {
         input = sanitize(input);
 
         OntologyIndex index = buildOntologyIndex(database, currentUser);
@@ -48,16 +48,15 @@ public class RecommenderService extends AbstractEndpointService {
         ApiAccessor accessor = initAccessor(database, "recommender", null);
         Set<String> scope = scopePortals(database);
         accessor = restrictToScope(accessor, scope);
-        accessor = applyParam(accessor, "input_type", inputTypeCode(inputType));
-        String outputTypeCode = outputTypeCode(outputType);
-        accessor = applyParam(accessor, "output_type", outputTypeCode);
-        if (outputTypeCode.equals("2")) {
-            accessor = applyParam(accessor, "max_elements_set", maxElementsSet);
+        accessor = applyParam(accessor, "input_type", inputType.getCode());
+        accessor = applyParam(accessor, "output_type", outputType.getCode());
+        if (outputType == OutputType.sets) {
+            accessor = applyParam(accessor, "max_elements_set", String.valueOf(maxElementsSet));
         }
-        accessor = applyParam(accessor, "wc", coverageWeight);
-        accessor = applyParam(accessor, "wa", acceptanceWeight);
-        accessor = applyParam(accessor, "wd", detailWeight);
-        accessor = applyParam(accessor, "ws", specializationWeight);
+        accessor = applyParam(accessor, "wc", String.valueOf(coverageWeight));
+        accessor = applyParam(accessor, "wa", String.valueOf(acceptanceWeight));
+        accessor = applyParam(accessor, "wd", String.valueOf(detailWeight));
+        accessor = applyParam(accessor, "ws", String.valueOf(specializationWeight));
         if (ontologies != null && !ontologies.isBlank()) {
             accessor = routeOntologies(accessor, ontologies, index);
         }
@@ -318,18 +317,6 @@ public class RecommenderService extends AbstractEndpointService {
             if (lower.contains(portal)) return portal;
         }
         return null;
-    }
-
-    private String inputTypeCode(String value) {
-        if (value == null) return "1";
-        String v = value.trim().toLowerCase();
-        return (v.equals("keywords") || v.equals("2")) ? "2" : "1";
-    }
-
-    private String outputTypeCode(String value) {
-        if (value == null) return "1";
-        String v = value.trim().toLowerCase();
-        return (v.equals("sets") || v.equals("2")) ? "2" : "1";
     }
 
     private String sanitize(String text) {
