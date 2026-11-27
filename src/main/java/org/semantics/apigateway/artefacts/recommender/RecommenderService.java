@@ -57,7 +57,9 @@ public class RecommenderService extends AbstractEndpointService {
         accessor = applyParam(accessor, "wa", String.valueOf(acceptanceWeight));
         accessor = applyParam(accessor, "wd", String.valueOf(detailWeight));
         accessor = applyParam(accessor, "ws", String.valueOf(specializationWeight));
-        if (ontologies != null && !ontologies.isBlank()) {
+        if (outputType == OutputType.ontologies) {
+            accessor = routeToCanonical(accessor, ontologies, index);
+        } else if (ontologies != null && !ontologies.isBlank()) {
             accessor = routeOntologies(accessor, ontologies, index);
         }
         try {
@@ -72,7 +74,7 @@ public class RecommenderService extends AbstractEndpointService {
             }
             List<Object> results = outputType == OutputType.sets
                     ? withSourcePortal(all, scope)
-                    : mergeByCanonical(all, index, scope);
+                    : withFoundIn(all, index);
             sortByScore(results);
             return buildResponse(results, scope);
         } catch (Exception e) {
@@ -97,6 +99,7 @@ public class RecommenderService extends AbstractEndpointService {
             Set<String> hosts = new LinkedHashSet<>();
             hosts.add(canonical.toString().toLowerCase());
             Object foundIn = item.get("found_in");
+            if (foundIn != null) index.foundInByAcronym.put(key, foundIn);
             if (foundIn instanceof List) {
                 for (Object entry : (List<?>) foundIn) {
                     if (!(entry instanceof Map)) continue;
@@ -122,56 +125,32 @@ public class RecommenderService extends AbstractEndpointService {
     }
 
     @SuppressWarnings("unchecked")
-    private List<Object> mergeByCanonical(List<Object> all, OntologyIndex index, Set<String> portals) {
-        Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
-        for (Object obj : all) {
+    private List<Object> withFoundIn(List<Object> recommendations, OntologyIndex index) {
+        List<Object> result = new ArrayList<>();
+        for (Object obj : recommendations) {
             if (!(obj instanceof Map)) continue;
-            Map<String, Object> item = (Map<String, Object>) obj;
+            Map<String, Object> item = new LinkedHashMap<>((Map<String, Object>) obj);
+            item.remove("found_in");
             String acronym = recommendationAcronym(item);
-            if (acronym == null) continue;
-            groups.computeIfAbsent(acronym.toUpperCase(), k -> new ArrayList<>()).add(item);
+            Object foundIn = acronym == null ? null : index.foundInByAcronym.get(acronym.toUpperCase());
+            if (foundIn instanceof List) item.put("found_in", toPortalLinks((List<?>) foundIn));
+            result.add(item);
         }
-
-        List<Object> merged = new ArrayList<>();
-        for (Map.Entry<String, List<Map<String, Object>>> entry : groups.entrySet()) {
-            List<Map<String, Object>> group = entry.getValue();
-            Map<String, Object> canonical = new LinkedHashMap<>(pickCanonicalCopy(group, index.canonicalByAcronym.get(entry.getKey()), portals));
-            List<Object> sources = sourcesOf(group, portals);
-            if (sources.size() > 1) {
-                canonical.put("found_in", sources);
-            } else {
-                canonical.remove("found_in");
-            }
-            merged.add(canonical);
-        }
-        return merged;
+        return result;
     }
 
-    private Map<String, Object> pickCanonicalCopy(List<Map<String, Object>> group, String canonicalPortal, Set<String> portals) {
-        if (canonicalPortal != null) {
-            for (Map<String, Object> item : group) {
-                if (canonicalPortal.equalsIgnoreCase(portalNameOf(ontologyUrl(item), portals))) return item;
-            }
-        }
-        Map<String, Object> best = group.get(0);
-        for (Map<String, Object> item : group) {
-            if (scoreOf(item) > scoreOf(best)) best = item;
-        }
-        return best;
-    }
-
-    private List<Object> sourcesOf(List<Map<String, Object>> group, Set<String> portals) {
-        List<Object> list = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        for (Map<String, Object> item : group) {
-            String portal = portalNameOf(ontologyUrl(item), portals);
-            if (portal == null || !seen.add(portal)) continue;
+    @SuppressWarnings("unchecked")
+    private List<Object> toPortalLinks(List<?> foundIn) {
+        List<Object> result = new ArrayList<>();
+        for (Object obj : foundIn) {
+            if (!(obj instanceof Map)) continue;
+            Map<String, Object> entry = (Map<String, Object>) obj;
             Map<String, Object> link = new LinkedHashMap<>();
-            link.put("portal", portal);
-            link.put("ui_link", ontologyUiLink(item));
-            list.add(link);
+            link.put("portal", entry.get("source_name"));
+            link.put("ui_link", entry.get("source_url"));
+            result.add(link);
         }
-        return list;
+        return result;
     }
 
     @SuppressWarnings("unchecked")
@@ -255,15 +234,6 @@ public class RecommenderService extends AbstractEndpointService {
     }
 
     @SuppressWarnings("unchecked")
-    private String ontologyUiLink(Map<String, Object> item) {
-        Map<String, Object> ontology = firstOntology(item);
-        if (ontology == null) return null;
-        Map<String, Object> links = (Map<String, Object>) ontology.get("links");
-        if (links == null || links.get("ui") == null) return null;
-        return links.get("ui").toString();
-    }
-
-    @SuppressWarnings("unchecked")
     private Map<String, Object> firstOntology(Map<String, Object> item) {
         Object ontologies = item.get("ontologies");
         if (!(ontologies instanceof List)) return null;
@@ -296,7 +266,39 @@ public class RecommenderService extends AbstractEndpointService {
         return accessor;
     }
 
-   private ApiAccessor routeOntologies(ApiAccessor accessor, String ontologies, OntologyIndex index) {
+    private ApiAccessor routeToCanonical(ApiAccessor accessor, String ontologies, OntologyIndex index) {
+        Set<String> requested = new LinkedHashSet<>();
+        if (ontologies == null || ontologies.isBlank()) {
+            requested.addAll(index.canonicalByAcronym.keySet());
+        } else {
+            for (String a : ontologies.split(",")) {
+                String t = a.trim().toUpperCase();
+                if (!t.isEmpty()) requested.add(t);
+            }
+        }
+
+        Set<String> portals = ontoPortalUtil.getOntoPortalPortals();
+        Map<String, UrlConfig> updated = new LinkedHashMap<>();
+        accessor.getUrls().forEach((url, cfg) -> {
+            String portalName = portalNameOf(url, portals);
+            if (portalName == null) {
+                updated.put(url, cfg);
+                return;
+            }
+            List<String> forPortal = new ArrayList<>();
+            for (String acronym : requested) {
+                String canon = index.canonicalByAcronym.get(acronym);
+                if (canon != null && canon.equalsIgnoreCase(portalName)) forPortal.add(acronym);
+            }
+            if (forPortal.isEmpty()) return;
+            String sep = url.contains("?") ? "&" : "?";
+            updated.put(url + sep + "ontologies=" + String.join(",", forPortal), cfg);
+        });
+        accessor.setUrls(updated);
+        return accessor;
+    }
+
+    private ApiAccessor routeOntologies(ApiAccessor accessor, String ontologies, OntologyIndex index) {
         Set<String> requested = new LinkedHashSet<>();
         for (String a : ontologies.split(",")) {
             String t = a.trim().toUpperCase();
@@ -354,5 +356,6 @@ public class RecommenderService extends AbstractEndpointService {
     private static class OntologyIndex {
         final Map<String, String> canonicalByAcronym = new HashMap<>();
         final Map<String, Set<String>> hostsByAcronym = new HashMap<>();
+        final Map<String, Object> foundInByAcronym = new HashMap<>();
     }
 }
