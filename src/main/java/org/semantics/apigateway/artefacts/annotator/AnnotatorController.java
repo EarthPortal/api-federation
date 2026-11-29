@@ -5,8 +5,10 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.semantics.apigateway.model.user.User;
 import org.semantics.apigateway.service.auth.AuthService;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
 
@@ -49,5 +51,16 @@ public class AnnotatorController {
     ) {
         User user = authService.tryGetCurrentUser();
         return annotatorService.performAnnotation(database, text, ontologies, expandMappings, excludeNumbers, excludeSynonyms, wholeWordOnly, longestOnly, classHierarchyMaxLevel, user);
+    }
+
+    @Operation(summary = "Annotate a long text with concepts from the catalogue.",
+            description = "Same as GET /annotator, with the parameters sent as a JSON body instead of the URL. Use it for long texts.")
+    @SecurityRequirement(name = "BearerAuth")
+    @PostMapping(value = "/annotator", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Object annotatePost(@Valid @RequestBody AnnotatorRequest request) {
+        User user = authService.tryGetCurrentUser();
+        return annotatorService.performAnnotation(request.database(), request.text(), request.ontologies(),
+                request.expandMappings(), request.excludeNumbers(), request.excludeSynonyms(),
+                request.wholeWordOnly(), request.longestOnly(), request.classHierarchyMaxLevel(), user);
     }
 }
