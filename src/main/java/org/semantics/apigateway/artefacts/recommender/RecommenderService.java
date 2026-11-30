@@ -63,7 +63,7 @@ public class RecommenderService extends AbstractEndpointService {
             accessor = routeOntologies(accessor, ontologies, index);
         }
         try {
-            Map<String, ApiResponse> responses = accessor.get(input).get();
+            Map<String, ApiResponse> responses = accessor.post("input", input).get();
             List<Object> all = new ArrayList<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null || response.getResponseBody() == null) continue;

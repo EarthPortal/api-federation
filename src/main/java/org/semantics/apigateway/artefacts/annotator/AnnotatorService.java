@@ -52,7 +52,7 @@ public class AnnotatorService extends AbstractEndpointService {
         accessor = applyFlag(accessor, "longest_only", longestOnly);
         accessor = applyParam(accessor, "class_hierarchy_max_level", classHierarchyMaxLevel);
         try {
-            Map<String, ApiResponse> responses = accessor.post(text).get();
+            Map<String, ApiResponse> responses = accessor.post("text", text).get();
             List<Object> annotations = new ArrayList<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null || response.getResponseBody() == null) continue;

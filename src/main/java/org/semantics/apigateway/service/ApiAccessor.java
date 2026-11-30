@@ -180,13 +180,17 @@ public class ApiAccessor {
         }
     }
 
+    /**
+     * Calls every portal with POST. The text goes in the form body under the given field name
+     * ("text" for the annotator, "input" for the recommender)
+     */
     @Async
-    public CompletableFuture<Map<String, ApiResponse>> post(String text) {
+    public CompletableFuture<Map<String, ApiResponse>> post(String field, String text) {
         Map<String, UrlConfig> targets = reachableUrls();
         ForkJoinPool customThreadPool = new ForkJoinPool(Math.max(targets.size(), 1));
 
         List<CompletableFuture<Map.Entry<String, ApiResponse>>> futures = targets.entrySet().stream()
-                .map(config -> CompletableFuture.supplyAsync(() -> callPost(config.getKey(), config.getValue(), text), customThreadPool)
+                .map(config -> CompletableFuture.supplyAsync(() -> callPost(config.getKey(), config.getValue(), field, text), customThreadPool)
                         .thenApply(response -> Map.entry(config.getKey(), response))
                 )
                 .toList();
@@ -205,7 +209,7 @@ public class ApiAccessor {
     }
 
     @SuppressWarnings("unchecked")
-    public ApiResponse callPost(String url, UrlConfig urlConfig, String text) {
+    public ApiResponse callPost(String url, UrlConfig urlConfig, String field, String text) {
         ApiResponse result = new ApiResponse();
         result.setUrl(url);
         String endpoint = url;
@@ -216,9 +220,9 @@ public class ApiAccessor {
 
             String bodyText = urlConfig.caseInSensitive() ? text.toUpperCase() : text;
             MultiValueMap<String, String> form = queryToForm(fullUrl);
-            form.add("text", bodyText);
+            form.add(field, bodyText);
 
-            String cacheKey = "POST " + fullUrl + " text=" + bodyText;
+            String cacheKey = "POST " + fullUrl + " " + field + "=" + bodyText;
             if (cacheEnabled && cacheService.exists(cacheKey)) {
                 logger.info("Cached result for POST {} (text of {} characters)", endpoint, bodyText.length());
                 return (ApiResponse) cacheService.read(cacheKey);
