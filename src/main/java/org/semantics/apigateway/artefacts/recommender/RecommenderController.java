@@ -29,7 +29,8 @@ public class RecommenderController {
         this.authService = authService;
     }
 
-    @Operation(summary = "Recommend the most relevant ontologies for a text from the catalogue.")
+    @Operation(summary = "Recommend the most relevant ontologies for a text from the catalogue.",
+            description = "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /recommender.")
     @SecurityRequirement(name = "BearerAuth")
     @GetMapping(value = "/recommender")
     public Object recommend(

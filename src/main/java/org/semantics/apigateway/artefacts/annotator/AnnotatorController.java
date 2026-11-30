@@ -25,7 +25,8 @@ public class AnnotatorController {
         this.authService = authService;
     }
 
-    @Operation(summary = "Annotate a text with concepts from the catalogue.")
+    @Operation(summary = "Annotate a text with concepts from the catalogue.",
+            description = "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /annotator.")
     @SecurityRequirement(name = "BearerAuth")
     @GetMapping(value = "/annotator")
     public Object annotate(
