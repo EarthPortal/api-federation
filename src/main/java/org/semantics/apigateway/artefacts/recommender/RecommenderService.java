@@ -41,8 +41,6 @@ public class RecommenderService extends AbstractEndpointService {
     }
 
     public Object performRecommendation(String database, String input, InputType inputType, OutputType outputType, String ontologies, Integer maxElementsSet, Double coverageWeight, Double acceptanceWeight, Double detailWeight, Double specializationWeight, User currentUser) {
-        input = sanitize(input);
-
         OntologyIndex index = buildOntologyIndex(database, currentUser);
 
         ApiAccessor accessor = initAccessor(database, "recommender", null);
@@ -333,11 +331,6 @@ public class RecommenderService extends AbstractEndpointService {
             if (lower.contains(portal)) return portal;
         }
         return null;
-    }
-
-    private String sanitize(String text) {
-        if (text == null) return null;
-        return text.replaceAll("[%&#]", " ");
     }
 
     private ApiAccessor applyParam(ApiAccessor accessor, String name, String value) {
