@@ -41,6 +41,9 @@ public class RecommenderService extends AbstractEndpointService {
     }
 
     public Object performRecommendation(String database, String input, InputType inputType, OutputType outputType, String ontologies, Integer maxElementsSet, Double coverageWeight, Double acceptanceWeight, Double detailWeight, Double specializationWeight, User currentUser) {
+        if (coverageWeight + acceptanceWeight + detailWeight + specializationWeight <= 0) {
+            throw new IllegalArgumentException("the sum of the weights must be greater than 0");
+        }
         input = sanitize(input);
 
         OntologyIndex index = buildOntologyIndex(database, currentUser);
