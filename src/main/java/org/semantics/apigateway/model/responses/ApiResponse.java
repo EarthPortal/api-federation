@@ -16,4 +16,5 @@ public  class ApiResponse {
     private long responseTime;
     private String url;
     private String name;
+    private String errorMessage;
 }

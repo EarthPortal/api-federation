@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
@@ -169,6 +170,7 @@ public class ApiAccessor {
                 return result;
             } else {
                 logger.error("API {} Response Error: Status Code - {}", maskApiKey(fullUrl), response.getStatusCode());
+                result.setErrorMessage("unexpected response with status " + response.getStatusCode().value());
                 return result;
             }
         } catch (Exception e) {
@@ -176,6 +178,7 @@ public class ApiAccessor {
             if (e instanceof ResourceAccessException) {
                 markUnreachable(url);
             }
+            recordError(result, e);
             return result;
         }
     }
@@ -269,6 +272,7 @@ public class ApiAccessor {
                 return result;
             } else {
                 logger.error("POST {} Response Error: Status Code - {}", endpoint, response.getStatusCode());
+                result.setErrorMessage("unexpected response with status " + response.getStatusCode().value());
                 return result;
             }
         } catch (Exception e) {
@@ -276,8 +280,34 @@ public class ApiAccessor {
             if (e instanceof ResourceAccessException) {
                 markUnreachable(url);
             }
+            recordError(result, e);
             return result;
         }
+    }
+
+    private static void recordError(ApiResponse result, Exception e) {
+        if (e instanceof HttpStatusCodeException http) {
+            result.setStatusCode(http.getStatusCode().value());
+            result.setErrorMessage(portalMessage(http));
+        } else if (e instanceof ResourceAccessException access) {
+            result.setStatusCode(0);
+            result.setErrorMessage("portal not reachable: " + maskApiKey(access.getMostSpecificCause().getMessage()));
+        } else {
+            result.setStatusCode(0);
+            result.setErrorMessage(maskApiKey(e.getMessage()));
+        }
+    }
+
+    private static String portalMessage(HttpStatusCodeException http) {
+        try {
+            Object body = JSON.readValue(http.getResponseBodyAsString(), Object.class);
+            if (body instanceof Map<?, ?> map && map.get("errors") instanceof List<?> errors && !errors.isEmpty()) {
+                return errors.stream().map(String::valueOf).collect(Collectors.joining("; "));
+            }
+        } catch (Exception ignored) {
+        }
+        String text = http.getStatusText();
+        return text == null || text.isBlank() ? "portal error " + http.getStatusCode().value() : text;
     }
 
     private static MultiValueMap<String, String> queryToForm(String fullUrl) {
