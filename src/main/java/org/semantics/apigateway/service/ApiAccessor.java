@@ -74,6 +74,19 @@ public class ApiAccessor {
         return reachable.isEmpty() ? this.urls : reachable;
     }
 
+    private Map<String, ApiResponse> withSkipped(Map<String, ApiResponse> results, Map<String, UrlConfig> targets) {
+        Map<String, ApiResponse> out = new HashMap<>(results);
+        for (String url : this.urls.keySet()) {
+            if (targets.containsKey(url)) continue;
+            ApiResponse skipped = new ApiResponse();
+            skipped.setUrl(url);
+            skipped.setStatusCode(0);
+            skipped.setErrorMessage("portal not reachable (skipped after a recent failed call)");
+            out.put(url, skipped);
+        }
+        return out;
+    }
+
     @Async
     public CompletableFuture<Map<String, ApiResponse>> get() {
         return get("");
@@ -97,6 +110,7 @@ public class ApiAccessor {
                                 future -> future.join().getValue()
                         ))
                 )
+                .thenApply(results -> withSkipped(results, targets))
                 .exceptionally(e -> {
                     logger.error("Error processing results: {}", e.getMessage(), e);
                     return Collections.emptyMap();
@@ -205,6 +219,7 @@ public class ApiAccessor {
                                 future -> future.join().getValue()
                         ))
                 )
+                .thenApply(results -> withSkipped(results, targets))
                 .exceptionally(e -> {
                     logger.error("Error processing results: {}", e.getMessage(), e);
                     return Collections.emptyMap();
