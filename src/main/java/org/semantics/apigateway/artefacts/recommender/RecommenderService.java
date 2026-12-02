@@ -16,6 +16,8 @@ import org.semantics.apigateway.util.OntoPortalUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.CacheManager;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -66,8 +68,14 @@ public class RecommenderService extends AbstractEndpointService {
         try {
             Map<String, ApiResponse> responses = accessor.post("input", input).get();
             List<Object> all = new ArrayList<>();
+            List<Map<String, Object>> errors = new ArrayList<>();
             for (ApiResponse response : responses.values()) {
-                if (response == null || response.getResponseBody() == null) continue;
+                if (response == null) continue;
+                if (response.getErrorMessage() != null) {
+                    errors.add(portalError(response, scope));
+                    continue;
+                }
+                if (response.getResponseBody() == null) continue;
                 Object collection = response.getResponseBody().get("collection");
                 if (collection instanceof List) {
                     all.addAll((List<?>) collection);
@@ -77,7 +85,11 @@ public class RecommenderService extends AbstractEndpointService {
                     ? withSourcePortal(all, scope)
                     : withFoundIn(all, index);
             sortByScore(results);
-            return buildResponse(results, scope);
+            Map<String, Object> body = buildResponse(results, scope, errors);
+            if (!errors.isEmpty() && errors.size() == responses.size()) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
+            }
+            return body;
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
             return null;
@@ -182,12 +194,22 @@ public class RecommenderService extends AbstractEndpointService {
         }
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
         response.put("countByPortal", countByPortal(collection, portals));
+        if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
         return response;
+    }
+
+    private Map<String, Object> portalError(ApiResponse response, Set<String> portals) {
+        String portal = portalNameOf(response.getUrl(), portals);
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal != null ? portal : response.getUrl());
+        error.put("status", response.getStatusCode());
+        error.put("message", response.getErrorMessage());
+        return error;
     }
 
     @SuppressWarnings("unchecked")
