@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 
@@ -56,12 +57,12 @@ public class AnnotatorService extends AbstractEndpointService {
         try {
             Map<String, ApiResponse> responses = accessor.post("text", text).get();
             List<Object> annotations = new ArrayList<>();
-            List<Map<String, Object>> errors = new ArrayList<>();
+            List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
             Set<String> answered = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null) continue;
                 if (response.getErrorMessage() != null) {
-                    errors.add(portalError(response));
+                    addError(errors, portalError(response));
                     continue;
                 }
                 String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
@@ -74,7 +75,7 @@ public class AnnotatorService extends AbstractEndpointService {
             }
             attachFoundIn(annotations, index);
             Map<String, Object> body = buildResponse(annotations, answered, errors);
-            if (!errors.isEmpty() && errors.size() == responses.size()) {
+            if (!errors.isEmpty() && answered.isEmpty()) {
                 return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
             }
             return body;
@@ -88,7 +89,17 @@ public class AnnotatorService extends AbstractEndpointService {
     private OntologyIndex buildOntologyIndex(String database, User currentUser) {
         OntologyIndex index = new OntologyIndex();
         AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser);
-        if (artefacts == null || artefacts.getCollection() == null) return index;
+        if (artefacts == null || artefacts.getCollection() == null) {
+            index.catalogueErrors.add(catalogueError(database, 0, "no answer"));
+            return index;
+        }
+        if (artefacts.getOriginalResponses() != null) {
+            for (ApiResponse response : artefacts.getOriginalResponses()) {
+                if (response == null || response.getErrorMessage() == null) continue;
+                Map<String, Object> error = portalError(response);
+                addError(index.catalogueErrors, catalogueError(error.get("portal"), response.getStatusCode(), response.getErrorMessage()));
+            }
+        }
 
         for (Map<String, Object> item : artefacts.getCollection()) {
             String acronym = acronymOf(item);
@@ -192,6 +203,20 @@ public class AnnotatorService extends AbstractEndpointService {
         return error;
     }
 
+    private Map<String, Object> catalogueError(Object portal, int status, String portalMessage) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal);
+        error.put("status", status);
+        error.put("message", "ontology catalogue not available: " + portalMessage);
+        return error;
+    }
+
+    // A portal is listed once in "errors", even if both of its calls failed
+    private void addError(List<Map<String, Object>> errors, Map<String, Object> error) {
+        boolean known = errors.stream().anyMatch(e -> Objects.equals(e.get("portal"), error.get("portal")));
+        if (!known) errors.add(error);
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Integer> countByPortal(List<Object> collection) {
         Set<String> portals = ontoPortalUtil.getOntoPortalPortals();
@@ -282,5 +307,6 @@ public class AnnotatorService extends AbstractEndpointService {
     private static class OntologyIndex {
         final Map<String, String> canonicalByAcronym = new HashMap<>();
         final Map<String, Object> foundInByAcronym = new HashMap<>();
+        final List<Map<String, Object>> catalogueErrors = new ArrayList<>();
     }
 }
