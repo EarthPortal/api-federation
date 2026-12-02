@@ -223,7 +223,7 @@ public class RecommenderService extends AbstractEndpointService {
         String portal = portalNameOf(response.getUrl(), portals);
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("portal", portal != null ? portal : response.getUrl());
-        error.put("status", response.getStatusCode());
+        error.put("status", response.getStatusCode() == 0 ? null : response.getStatusCode()); // null = no HTTP answer
         error.put("message", response.getErrorMessage());
         return error;
     }
@@ -231,7 +231,7 @@ public class RecommenderService extends AbstractEndpointService {
     private Map<String, Object> catalogueError(Object portal, int status, String portalMessage) {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("portal", portal);
-        error.put("status", status);
+        error.put("status", status == 0 ? null : status);
         error.put("message", "ontology catalogue not available: " + portalMessage);
         return error;
     }
