@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import org.semantics.apigateway.model.user.User;
 import org.semantics.apigateway.service.auth.AuthService;
 import org.springframework.http.MediaType;
@@ -48,7 +49,9 @@ public class AnnotatorController {
             @RequestParam(name = "longest_only", required = false, defaultValue = "false") boolean longestOnly,
             @Parameter(description = "Include ancestors up to this level.",
                     schema = @Schema(allowableValues = {"None", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "All"}, defaultValue = "None"))
-            @RequestParam(name = "class_hierarchy_max_level", required = false, defaultValue = "None") String classHierarchyMaxLevel
+            @RequestParam(name = "class_hierarchy_max_level", required = false, defaultValue = "None")
+            @Pattern(regexp = "None|All|[1-9]|10", flags = Pattern.Flag.CASE_INSENSITIVE,
+                    message = "class_hierarchy_max_level must be None, All or a number between 1 and 10") String classHierarchyMaxLevel
     ) {
         User user = authService.tryGetCurrentUser();
         return annotatorService.performAnnotation(database, text, ontologies, expandMappings, excludeNumbers, excludeSynonyms, wholeWordOnly, longestOnly, classHierarchyMaxLevel, user);

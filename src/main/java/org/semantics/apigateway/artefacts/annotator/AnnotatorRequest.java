@@ -3,6 +3,7 @@ package org.semantics.apigateway.artefacts.annotator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 
 /**
  * JSON body of POST /annotator. Same fields and defaults as the GET query parameters
@@ -43,6 +44,8 @@ public record AnnotatorRequest(
         @JsonProperty("class_hierarchy_max_level")
         @Schema(description = "Include ancestors up to this level.", defaultValue = "None",
                 allowableValues = {"None", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "All"})
+        @Pattern(regexp = "None|All|[1-9]|10", flags = Pattern.Flag.CASE_INSENSITIVE,
+                message = "class_hierarchy_max_level must be None, All or a number between 1 and 10")
         String classHierarchyMaxLevel
 ) {
 }
