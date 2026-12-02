@@ -16,6 +16,8 @@ import org.semantics.apigateway.util.OntoPortalUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.CacheManager;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -54,15 +56,25 @@ public class AnnotatorService extends AbstractEndpointService {
         try {
             Map<String, ApiResponse> responses = accessor.post("text", text).get();
             List<Object> annotations = new ArrayList<>();
+            List<Map<String, Object>> errors = new ArrayList<>();
             for (ApiResponse response : responses.values()) {
-                if (response == null || response.getResponseBody() == null) continue;
+                if (response == null) continue;
+                if (response.getErrorMessage() != null) {
+                    errors.add(portalError(response));
+                    continue;
+                }
+                if (response.getResponseBody() == null) continue;
                 Object collection = response.getResponseBody().get("collection");
                 if (collection instanceof List) {
                     annotations.addAll((List<?>) collection);
                 }
             }
             attachFoundIn(annotations, index);
-            return buildResponse(annotations);
+            Map<String, Object> body = buildResponse(annotations, errors);
+            if (!errors.isEmpty() && errors.size() == responses.size()) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
+            }
+            return body;
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
             return null;
@@ -157,12 +169,23 @@ public class AnnotatorService extends AbstractEndpointService {
         return result;
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection) {
+    private Map<String, Object> buildResponse(List<Object> collection, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
         response.put("countByPortal", countByPortal(collection));
+        if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
         return response;
+    }
+
+    // One entry of the "errors" list: which portal failed, with its status and message
+    private Map<String, Object> portalError(ApiResponse response) {
+        String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal != null ? portal : response.getUrl());
+        error.put("status", response.getStatusCode());
+        error.put("message", response.getErrorMessage());
+        return error;
     }
 
     @SuppressWarnings("unchecked")
