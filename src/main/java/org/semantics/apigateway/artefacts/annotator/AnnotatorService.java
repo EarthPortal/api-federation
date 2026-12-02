@@ -57,12 +57,15 @@ public class AnnotatorService extends AbstractEndpointService {
             Map<String, ApiResponse> responses = accessor.post("text", text).get();
             List<Object> annotations = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>();
+            Set<String> answered = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null) continue;
                 if (response.getErrorMessage() != null) {
                     errors.add(portalError(response));
                     continue;
                 }
+                String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
+                if (portal != null) answered.add(portal);
                 if (response.getResponseBody() == null) continue;
                 Object collection = response.getResponseBody().get("collection");
                 if (collection instanceof List) {
@@ -70,7 +73,7 @@ public class AnnotatorService extends AbstractEndpointService {
                 }
             }
             attachFoundIn(annotations, index);
-            Map<String, Object> body = buildResponse(annotations, errors);
+            Map<String, Object> body = buildResponse(annotations, answered, errors);
             if (!errors.isEmpty() && errors.size() == responses.size()) {
                 return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
             }
@@ -169,16 +172,17 @@ public class AnnotatorService extends AbstractEndpointService {
         return result;
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection, List<Map<String, Object>> errors) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> answered, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
-        response.put("countByPortal", countByPortal(collection));
+        Map<String, Integer> counts = countByPortal(collection);
+        counts.keySet().retainAll(answered);
+        response.put("countByPortal", counts);
         if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
         return response;
     }
 
-    // One entry of the "errors" list: which portal failed, with its status and message
     private Map<String, Object> portalError(ApiResponse response) {
         String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
         Map<String, Object> error = new LinkedHashMap<>();

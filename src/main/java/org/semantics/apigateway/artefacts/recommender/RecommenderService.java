@@ -69,12 +69,15 @@ public class RecommenderService extends AbstractEndpointService {
             Map<String, ApiResponse> responses = accessor.post("input", input).get();
             List<Object> all = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>();
+            Set<String> answered = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null) continue;
                 if (response.getErrorMessage() != null) {
                     errors.add(portalError(response, scope));
                     continue;
                 }
+                String portal = portalNameOf(response.getUrl(), scope);
+                if (portal != null) answered.add(portal);
                 if (response.getResponseBody() == null) continue;
                 Object collection = response.getResponseBody().get("collection");
                 if (collection instanceof List) {
@@ -85,7 +88,7 @@ public class RecommenderService extends AbstractEndpointService {
                     ? withSourcePortal(all, scope)
                     : withFoundIn(all, index);
             sortByScore(results);
-            Map<String, Object> body = buildResponse(results, scope, errors);
+            Map<String, Object> body = buildResponse(results, scope, answered, errors);
             if (!errors.isEmpty() && errors.size() == responses.size()) {
                 return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
             }
@@ -194,10 +197,12 @@ public class RecommenderService extends AbstractEndpointService {
         }
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals, List<Map<String, Object>> errors) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals, Set<String> answered, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
-        response.put("countByPortal", countByPortal(collection, portals));
+        Map<String, Integer> counts = countByPortal(collection, portals);
+        counts.keySet().retainAll(answered);
+        response.put("countByPortal", counts);
         if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
         return response;
