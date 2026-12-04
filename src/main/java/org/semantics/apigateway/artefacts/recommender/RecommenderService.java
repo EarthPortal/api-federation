@@ -47,27 +47,17 @@ public class RecommenderService extends AbstractEndpointService {
         if (coverageWeight + acceptanceWeight + detailWeight + specializationWeight <= 0) {
             throw new IllegalArgumentException("the sum of the weights must be greater than 0");
         }
-        OntologyIndex index = buildOntologyIndex(database, currentUser);
-
-        ApiAccessor accessor = initAccessor(database, "recommender", null);
+        OntologyIndex index = buildOntologyIndex(database, currentUser, false);
         Set<String> scope = scopePortals(database);
-        accessor = restrictToScope(accessor, scope);
-        accessor = applyParam(accessor, "input_type", inputType.getCode());
-        accessor = applyParam(accessor, "output_type", outputType.getCode());
-        if (outputType == OutputType.sets) {
-            accessor = applyParam(accessor, "max_elements_set", String.valueOf(maxElementsSet));
-        }
-        accessor = applyParam(accessor, "wc", String.valueOf(coverageWeight));
-        accessor = applyParam(accessor, "wa", String.valueOf(acceptanceWeight));
-        accessor = applyParam(accessor, "wd", String.valueOf(detailWeight));
-        accessor = applyParam(accessor, "ws", String.valueOf(specializationWeight));
-        if (outputType == OutputType.ontologies) {
-            accessor = routeToCanonical(accessor, ontologies, index);
-        } else if (ontologies != null && !ontologies.isBlank()) {
-            accessor = routeOntologies(accessor, ontologies, index);
-        }
         try {
-            Map<String, ApiResponse> responses = accessor.post("input", input).get();
+            Map<String, ApiResponse> responses = callPortals(database, input, inputType, outputType, ontologies, maxElementsSet,
+                    coverageWeight, acceptanceWeight, detailWeight, specializationWeight, scope, index);
+            if (hasStaleOntologyList(responses)) {
+                logger.warn("A portal does not know some ontologies of the cached list (404 non-existent acronyms), reloading the list and retrying once");
+                index = buildOntologyIndex(database, currentUser, true);
+                responses = callPortals(database, input, inputType, outputType, ontologies, maxElementsSet,
+                        coverageWeight, acceptanceWeight, detailWeight, specializationWeight, scope, index);
+            }
             List<Object> all = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
             Set<String> answered = new LinkedHashSet<>();
@@ -100,10 +90,35 @@ public class RecommenderService extends AbstractEndpointService {
         }
     }
 
+    private Map<String, ApiResponse> callPortals(String database, String input, InputType inputType, OutputType outputType, String ontologies, Integer maxElementsSet, Double coverageWeight, Double acceptanceWeight, Double detailWeight, Double specializationWeight, Set<String> scope, OntologyIndex index) throws Exception {
+        ApiAccessor accessor = initAccessor(database, "recommender", null);
+        accessor = restrictToScope(accessor, scope);
+        accessor = applyParam(accessor, "input_type", inputType.getCode());
+        accessor = applyParam(accessor, "output_type", outputType.getCode());
+        if (outputType == OutputType.sets) {
+            accessor = applyParam(accessor, "max_elements_set", String.valueOf(maxElementsSet));
+        }
+        accessor = applyParam(accessor, "wc", String.valueOf(coverageWeight));
+        accessor = applyParam(accessor, "wa", String.valueOf(acceptanceWeight));
+        accessor = applyParam(accessor, "wd", String.valueOf(detailWeight));
+        accessor = applyParam(accessor, "ws", String.valueOf(specializationWeight));
+        if (outputType == OutputType.ontologies) {
+            accessor = routeToCanonical(accessor, ontologies, index);
+        } else if (ontologies != null && !ontologies.isBlank()) {
+            accessor = routeOntologies(accessor, ontologies, index);
+        }
+        return accessor.post("input", input).get();
+    }
+
+    private boolean hasStaleOntologyList(Map<String, ApiResponse> responses) {
+        return responses.values().stream().anyMatch(r -> r != null && r.getStatusCode() == 404
+                && r.getErrorMessage() != null && r.getErrorMessage().contains("non-existent acronyms"));
+    }
+
     @SuppressWarnings("unchecked")
-    private OntologyIndex buildOntologyIndex(String database, User currentUser) {
+    private OntologyIndex buildOntologyIndex(String database, User currentUser, boolean refresh) {
         OntologyIndex index = new OntologyIndex();
-        AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser);
+        AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser, refresh);
         if (artefacts == null || artefacts.getCollection() == null) {
             index.catalogueErrors.add(catalogueError(database, 0, "no answer"));
             return index;

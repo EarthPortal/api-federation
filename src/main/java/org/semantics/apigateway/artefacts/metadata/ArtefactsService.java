@@ -64,8 +64,17 @@ public class ArtefactsService extends AbstractEndpointService {
     }
 
     public AggregatedApiResponse getDeduplicatedArtefacts(String database, CommonRequestParams params, User currentUser) {
+        return getDeduplicatedArtefacts(database, params, currentUser, false);
+    }
+
+    public AggregatedApiResponse getDeduplicatedArtefacts(String database, CommonRequestParams params, User currentUser, boolean refresh) {
+        ApiAccessor accessor = null;
+        if (refresh) {
+            accessor = getAccessor();
+            accessor.setCacheEnabled(false);
+        }
         try {
-            return findAllArtefacts(database, params, null, currentUser, null)
+            return findAllArtefacts(database, params, null, currentUser, accessor)
                     .thenApply(this::deduplicateArtefacts)
                     .get();
         } catch (InterruptedException | ExecutionException e) {

@@ -44,18 +44,16 @@ public class AnnotatorService extends AbstractEndpointService {
     }
 
     public Object performAnnotation(String database, String text, String ontologies, boolean expandMappings, boolean excludeNumbers, boolean excludeSynonyms, boolean wholeWordOnly, boolean longestOnly, String classHierarchyMaxLevel, User currentUser) {
-        OntologyIndex index = buildOntologyIndex(database, currentUser);
-
-        ApiAccessor accessor = initAccessor(database, "annotator", null);
-        accessor = routeToCanonical(accessor, ontologies, index);
-        accessor = applyFlag(accessor, "expand_mappings", expandMappings);
-        accessor = applyFlag(accessor, "exclude_numbers", excludeNumbers);
-        accessor = applyFlag(accessor, "exclude_synonyms", excludeSynonyms);
-        accessor = applyFlag(accessor, "whole_word_only", wholeWordOnly);
-        accessor = applyFlag(accessor, "longest_only", longestOnly);
-        accessor = applyParam(accessor, "class_hierarchy_max_level", classHierarchyMaxLevel);
+        OntologyIndex index = buildOntologyIndex(database, currentUser, false);
         try {
-            Map<String, ApiResponse> responses = accessor.post("text", text).get();
+            Map<String, ApiResponse> responses = callPortals(database, text, ontologies, expandMappings, excludeNumbers,
+                    excludeSynonyms, wholeWordOnly, longestOnly, classHierarchyMaxLevel, index);
+            if (hasStaleOntologyList(responses)) {
+                logger.warn("A portal does not know some ontologies of the cached list (404 non-existent acronyms), reloading the list and retrying once");
+                index = buildOntologyIndex(database, currentUser, true);
+                responses = callPortals(database, text, ontologies, expandMappings, excludeNumbers,
+                        excludeSynonyms, wholeWordOnly, longestOnly, classHierarchyMaxLevel, index);
+            }
             List<Object> annotations = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
             Set<String> answered = new LinkedHashSet<>();
@@ -85,10 +83,28 @@ public class AnnotatorService extends AbstractEndpointService {
         }
     }
 
+    private Map<String, ApiResponse> callPortals(String database, String text, String ontologies, boolean expandMappings, boolean excludeNumbers, boolean excludeSynonyms, boolean wholeWordOnly, boolean longestOnly, String classHierarchyMaxLevel, OntologyIndex index) throws Exception {
+        ApiAccessor accessor = initAccessor(database, "annotator", null);
+        accessor = routeToCanonical(accessor, ontologies, index);
+        accessor = applyFlag(accessor, "expand_mappings", expandMappings);
+        accessor = applyFlag(accessor, "exclude_numbers", excludeNumbers);
+        accessor = applyFlag(accessor, "exclude_synonyms", excludeSynonyms);
+        accessor = applyFlag(accessor, "whole_word_only", wholeWordOnly);
+        accessor = applyFlag(accessor, "longest_only", longestOnly);
+        accessor = applyParam(accessor, "class_hierarchy_max_level", classHierarchyMaxLevel);
+        return accessor.post("text", text).get();
+    }
+
+    // A portal answers 404 "non-existent acronyms" when our cached ontology list still has ontologies it removed
+    private boolean hasStaleOntologyList(Map<String, ApiResponse> responses) {
+        return responses.values().stream().anyMatch(r -> r != null && r.getStatusCode() == 404
+                && r.getErrorMessage() != null && r.getErrorMessage().contains("non-existent acronyms"));
+    }
+
     @SuppressWarnings("unchecked")
-    private OntologyIndex buildOntologyIndex(String database, User currentUser) {
+    private OntologyIndex buildOntologyIndex(String database, User currentUser, boolean refresh) {
         OntologyIndex index = new OntologyIndex();
-        AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser);
+        AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser, refresh);
         if (artefacts == null || artefacts.getCollection() == null) {
             index.catalogueErrors.add(catalogueError(database, 0, "no answer"));
             return index;
