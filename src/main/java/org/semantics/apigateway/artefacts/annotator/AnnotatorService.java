@@ -16,6 +16,8 @@ import org.semantics.apigateway.util.OntoPortalUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.CacheManager;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 
@@ -41,8 +44,6 @@ public class AnnotatorService extends AbstractEndpointService {
     }
 
     public Object performAnnotation(String database, String text, String ontologies, boolean expandMappings, boolean excludeNumbers, boolean excludeSynonyms, boolean wholeWordOnly, boolean longestOnly, String classHierarchyMaxLevel, User currentUser) {
-        text = removeSpecialChars(text);
-
         OntologyIndex index = buildOntologyIndex(database, currentUser);
 
         ApiAccessor accessor = initAccessor(database, "annotator", null);
@@ -54,17 +55,30 @@ public class AnnotatorService extends AbstractEndpointService {
         accessor = applyFlag(accessor, "longest_only", longestOnly);
         accessor = applyParam(accessor, "class_hierarchy_max_level", classHierarchyMaxLevel);
         try {
-            Map<String, ApiResponse> responses = accessor.get(text).get();
+            Map<String, ApiResponse> responses = accessor.post("text", text).get();
             List<Object> annotations = new ArrayList<>();
+            List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
+            Set<String> answered = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
-                if (response == null || response.getResponseBody() == null) continue;
+                if (response == null) continue;
+                if (response.getErrorMessage() != null) {
+                    addError(errors, portalError(response));
+                    continue;
+                }
+                String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
+                if (portal != null) answered.add(portal);
+                if (response.getResponseBody() == null) continue;
                 Object collection = response.getResponseBody().get("collection");
                 if (collection instanceof List) {
                     annotations.addAll((List<?>) collection);
                 }
             }
             attachFoundIn(annotations, index);
-            return buildResponse(annotations);
+            Map<String, Object> body = buildResponse(annotations, answered, errors);
+            if (!errors.isEmpty() && answered.isEmpty()) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
+            }
+            return body;
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
             return null;
@@ -75,7 +89,17 @@ public class AnnotatorService extends AbstractEndpointService {
     private OntologyIndex buildOntologyIndex(String database, User currentUser) {
         OntologyIndex index = new OntologyIndex();
         AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser);
-        if (artefacts == null || artefacts.getCollection() == null) return index;
+        if (artefacts == null || artefacts.getCollection() == null) {
+            index.catalogueErrors.add(catalogueError(database, 0, "no answer"));
+            return index;
+        }
+        if (artefacts.getOriginalResponses() != null) {
+            for (ApiResponse response : artefacts.getOriginalResponses()) {
+                if (response == null || response.getErrorMessage() == null) continue;
+                Map<String, Object> error = portalError(response);
+                addError(index.catalogueErrors, catalogueError(error.get("portal"), response.getStatusCode(), response.getErrorMessage()));
+            }
+        }
 
         for (Map<String, Object> item : artefacts.getCollection()) {
             String acronym = acronymOf(item);
@@ -159,12 +183,37 @@ public class AnnotatorService extends AbstractEndpointService {
         return result;
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> answered, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
-        response.put("countByPortal", countByPortal(collection));
+        Map<String, Integer> counts = countByPortal(collection);
+        counts.keySet().retainAll(answered);
+        response.put("countByPortal", counts);
+        if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
         return response;
+    }
+
+    private Map<String, Object> portalError(ApiResponse response) {
+        String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal != null ? portal : response.getUrl());
+        error.put("status", response.getStatusCode() == 0 ? null : response.getStatusCode()); // null = no HTTP answer
+        error.put("message", response.getErrorMessage());
+        return error;
+    }
+
+    private Map<String, Object> catalogueError(Object portal, int status, String portalMessage) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal);
+        error.put("status", status == 0 ? null : status);
+        error.put("message", "ontology catalogue not available: " + portalMessage);
+        return error;
+    }
+
+    private void addError(List<Map<String, Object>> errors, Map<String, Object> error) {
+        boolean known = errors.stream().anyMatch(e -> Objects.equals(e.get("portal"), error.get("portal")));
+        if (!known) errors.add(error);
     }
 
     @SuppressWarnings("unchecked")
@@ -228,12 +277,6 @@ public class AnnotatorService extends AbstractEndpointService {
         return null;
     }
 
-    private String removeSpecialChars(String text) {
-        if (text == null) return null;
-        if (text.matches("^[a-zA-Z0-9\\s]*$")) return text;
-        return text.replaceAll("[^\\w\\s]", "");
-    }
-
     private ApiAccessor applyFlag(ApiAccessor accessor, String name, boolean value) {
         if (!value) {
             return accessor;
@@ -263,5 +306,6 @@ public class AnnotatorService extends AbstractEndpointService {
     private static class OntologyIndex {
         final Map<String, String> canonicalByAcronym = new HashMap<>();
         final Map<String, Object> foundInByAcronym = new HashMap<>();
+        final List<Map<String, Object>> catalogueErrors = new ArrayList<>();
     }
 }

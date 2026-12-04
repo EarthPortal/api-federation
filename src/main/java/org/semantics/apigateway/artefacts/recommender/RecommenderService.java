@@ -16,6 +16,8 @@ import org.semantics.apigateway.util.OntoPortalUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.CacheManager;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 
@@ -44,8 +47,6 @@ public class RecommenderService extends AbstractEndpointService {
         if (coverageWeight + acceptanceWeight + detailWeight + specializationWeight <= 0) {
             throw new IllegalArgumentException("the sum of the weights must be greater than 0");
         }
-        input = sanitize(input);
-
         OntologyIndex index = buildOntologyIndex(database, currentUser);
 
         ApiAccessor accessor = initAccessor(database, "recommender", null);
@@ -66,10 +67,19 @@ public class RecommenderService extends AbstractEndpointService {
             accessor = routeOntologies(accessor, ontologies, index);
         }
         try {
-            Map<String, ApiResponse> responses = accessor.get(input).get();
+            Map<String, ApiResponse> responses = accessor.post("input", input).get();
             List<Object> all = new ArrayList<>();
+            List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
+            Set<String> answered = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
-                if (response == null || response.getResponseBody() == null) continue;
+                if (response == null) continue;
+                if (response.getErrorMessage() != null) {
+                    addError(errors, portalError(response, scope));
+                    continue;
+                }
+                String portal = portalNameOf(response.getUrl(), scope);
+                if (portal != null) answered.add(portal);
+                if (response.getResponseBody() == null) continue;
                 Object collection = response.getResponseBody().get("collection");
                 if (collection instanceof List) {
                     all.addAll((List<?>) collection);
@@ -79,7 +89,11 @@ public class RecommenderService extends AbstractEndpointService {
                     ? withSourcePortal(all, scope)
                     : withFoundIn(all, index);
             sortByScore(results);
-            return buildResponse(results, scope);
+            Map<String, Object> body = buildResponse(results, scope, answered, errors);
+            if (!errors.isEmpty() && answered.isEmpty()) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
+            }
+            return body;
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
             return null;
@@ -90,7 +104,17 @@ public class RecommenderService extends AbstractEndpointService {
     private OntologyIndex buildOntologyIndex(String database, User currentUser) {
         OntologyIndex index = new OntologyIndex();
         AggregatedApiResponse artefacts = artefactsService.getDeduplicatedArtefacts(database, new CommonRequestParams(), currentUser);
-        if (artefacts == null || artefacts.getCollection() == null) return index;
+        if (artefacts == null || artefacts.getCollection() == null) {
+            index.catalogueErrors.add(catalogueError(database, 0, "no answer"));
+            return index;
+        }
+        if (artefacts.getOriginalResponses() != null) {
+            for (ApiResponse response : artefacts.getOriginalResponses()) {
+                if (response == null || response.getErrorMessage() == null) continue;
+                Map<String, Object> error = portalError(response, ontoPortalUtil.getOntoPortalPortals());
+                addError(index.catalogueErrors, catalogueError(error.get("portal"), response.getStatusCode(), response.getErrorMessage()));
+            }
+        }
 
         for (Map<String, Object> item : artefacts.getCollection()) {
             String acronym = acronymOf(item);
@@ -184,12 +208,37 @@ public class RecommenderService extends AbstractEndpointService {
         }
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals, Set<String> answered, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
-        response.put("countByPortal", countByPortal(collection, portals));
+        Map<String, Integer> counts = countByPortal(collection, portals);
+        counts.keySet().retainAll(answered);
+        response.put("countByPortal", counts);
+        if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
         return response;
+    }
+
+    private Map<String, Object> portalError(ApiResponse response, Set<String> portals) {
+        String portal = portalNameOf(response.getUrl(), portals);
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal != null ? portal : response.getUrl());
+        error.put("status", response.getStatusCode() == 0 ? null : response.getStatusCode()); // null = no HTTP answer
+        error.put("message", response.getErrorMessage());
+        return error;
+    }
+
+    private Map<String, Object> catalogueError(Object portal, int status, String portalMessage) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("portal", portal);
+        error.put("status", status == 0 ? null : status);
+        error.put("message", "ontology catalogue not available: " + portalMessage);
+        return error;
+    }
+
+    private void addError(List<Map<String, Object>> errors, Map<String, Object> error) {
+        boolean known = errors.stream().anyMatch(e -> Objects.equals(e.get("portal"), error.get("portal")));
+        if (!known) errors.add(error);
     }
 
     @SuppressWarnings("unchecked")
@@ -338,11 +387,6 @@ public class RecommenderService extends AbstractEndpointService {
         return null;
     }
 
-    private String sanitize(String text) {
-        if (text == null) return null;
-        return text.replaceAll("[%&#]", " ");
-    }
-
     private ApiAccessor applyParam(ApiAccessor accessor, String name, String value) {
         if (value == null || value.isEmpty() || value.equalsIgnoreCase("none")) {
             return accessor;
@@ -360,5 +404,6 @@ public class RecommenderService extends AbstractEndpointService {
         final Map<String, String> canonicalByAcronym = new HashMap<>();
         final Map<String, Set<String>> hostsByAcronym = new HashMap<>();
         final Map<String, Object> foundInByAcronym = new HashMap<>();
+        final List<Map<String, Object>> catalogueErrors = new ArrayList<>();
     }
 }

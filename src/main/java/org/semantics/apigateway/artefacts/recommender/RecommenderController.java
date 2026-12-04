@@ -5,12 +5,14 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.semantics.apigateway.model.user.User;
 import org.semantics.apigateway.service.auth.AuthService;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
 
@@ -27,7 +29,8 @@ public class RecommenderController {
         this.authService = authService;
     }
 
-    @Operation(summary = "Recommend the most relevant ontologies for a text from the catalogue.")
+    @Operation(summary = "Recommend the most relevant ontologies for a text from the catalogue.",
+            description = "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /recommender.")
     @SecurityRequirement(name = "BearerAuth")
     @GetMapping(value = "/recommender")
     public Object recommend(
@@ -66,5 +69,16 @@ public class RecommenderController {
         User user = authService.tryGetCurrentUser();
         return recommenderService.performRecommendation(database, input, inputType, outputType, ontologies,
                 maxElementsSet, coverageWeight, acceptanceWeight, detailWeight, specializationWeight, user);
+    }
+
+    @Operation(summary = "Recommend the most relevant ontologies for a long text from the catalogue.",
+            description = "Same as GET /recommender, with the parameters sent as a JSON body instead of the URL. Use it for long texts.")
+    @SecurityRequirement(name = "BearerAuth")
+    @PostMapping(value = "/recommender", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Object recommendPost(@Valid @RequestBody RecommenderRequest request) {
+        User user = authService.tryGetCurrentUser();
+        return recommenderService.performRecommendation(request.database(), request.input(), request.inputType(),
+                request.outputType(), request.ontologies(), request.maxElementsSet(), request.coverageWeight(),
+                request.acceptanceWeight(), request.detailWeight(), request.specializationWeight(), user);
     }
 }
