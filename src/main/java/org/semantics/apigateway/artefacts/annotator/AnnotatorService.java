@@ -41,8 +41,6 @@ public class AnnotatorService extends AbstractEndpointService {
     }
 
     public Object performAnnotation(String database, String text, String ontologies, boolean expandMappings, boolean excludeNumbers, boolean excludeSynonyms, boolean wholeWordOnly, boolean longestOnly, String classHierarchyMaxLevel, User currentUser) {
-        text = removeSpecialChars(text);
-
         OntologyIndex index = buildOntologyIndex(database, currentUser);
 
         ApiAccessor accessor = initAccessor(database, "annotator", null);
@@ -54,7 +52,7 @@ public class AnnotatorService extends AbstractEndpointService {
         accessor = applyFlag(accessor, "longest_only", longestOnly);
         accessor = applyParam(accessor, "class_hierarchy_max_level", classHierarchyMaxLevel);
         try {
-            Map<String, ApiResponse> responses = accessor.get(text).get();
+            Map<String, ApiResponse> responses = accessor.post(text).get();
             List<Object> annotations = new ArrayList<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null || response.getResponseBody() == null) continue;
@@ -226,12 +224,6 @@ public class AnnotatorService extends AbstractEndpointService {
             if (lower.contains(portal)) return portal;
         }
         return null;
-    }
-
-    private String removeSpecialChars(String text) {
-        if (text == null) return null;
-        if (text.matches("^[a-zA-Z0-9\\s]*$")) return text;
-        return text.replaceAll("[^\\w\\s]", "");
     }
 
     private ApiAccessor applyFlag(ApiAccessor accessor, String name, boolean value) {

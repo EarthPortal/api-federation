@@ -99,7 +99,7 @@ endpoints:
       <<: *searchResult
 
   annotator:
-    path: /annotator?text=%s&apikey=%s&include=prefLabel,synonym,definition
+    path: /annotator?apikey=%s&include=prefLabel,synonym,definition
 
   recommender:
     path: /recommender?input=%s&apikey=%s
