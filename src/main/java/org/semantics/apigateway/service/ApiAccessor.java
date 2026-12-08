@@ -17,6 +17,7 @@ import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URL;
 import java.util.*;
@@ -292,7 +293,7 @@ public class ApiAccessor {
             }
         } catch (Exception e) {
             logger.error("An error occurred while processing the POST {}: {}", endpoint, maskApiKey(e.getMessage()));
-            if (e instanceof ResourceAccessException) {
+            if (e instanceof ResourceAccessException access && !isReadTimeout(access)) {
                 markUnreachable(url);
             }
             recordError(result, e);
@@ -300,10 +301,19 @@ public class ApiAccessor {
         }
     }
 
+    private static boolean isReadTimeout(ResourceAccessException e) {
+        Throwable cause = e.getMostSpecificCause();
+        return cause instanceof SocketTimeoutException
+                && cause.getMessage() != null && cause.getMessage().toLowerCase().contains("read timed out");
+    }
+
     private static void recordError(ApiResponse result, Exception e) {
         if (e instanceof HttpStatusCodeException http) {
             result.setStatusCode(http.getStatusCode().value());
             result.setErrorMessage(portalMessage(http));
+        } else if (e instanceof ResourceAccessException access && isReadTimeout(access)) {
+            result.setStatusCode(0);
+            result.setErrorMessage("portal did not answer in time");
         } else if (e instanceof ResourceAccessException access) {
             result.setStatusCode(0);
             result.setErrorMessage("portal not reachable: " + maskApiKey(access.getMostSpecificCause().getMessage()));
