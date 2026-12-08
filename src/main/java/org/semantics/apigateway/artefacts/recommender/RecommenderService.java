@@ -49,6 +49,13 @@ public class RecommenderService extends AbstractEndpointService {
         }
         OntologyIndex index = buildOntologyIndex(database, currentUser, false);
         Set<String> scope = scopePortals(database);
+        Set<String> requested = parseAcronyms(ontologies);
+        Set<String> unknown = new LinkedHashSet<>(requested);
+        unknown.removeAll(index.canonicalByAcronym.keySet());
+        String unknownMessage = "unknown ontologies in " + portalsLabel(database) + ": " + String.join(", ", unknown);
+        if (!unknown.isEmpty() && unknown.size() == requested.size() && index.catalogueErrors.isEmpty()) {
+            throw new IllegalArgumentException(unknownMessage);
+        }
         try {
             Map<String, ApiResponse> responses = callPortals(database, input, inputType, outputType, ontologies, maxElementsSet,
                     coverageWeight, acceptanceWeight, detailWeight, specializationWeight, scope, index);
@@ -60,6 +67,9 @@ public class RecommenderService extends AbstractEndpointService {
             }
             List<Object> all = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
+            if (!unknown.isEmpty()) {
+                errors.add(Map.of("message", unknownMessage));
+            }
             Set<String> answered = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null) continue;
@@ -104,7 +114,7 @@ public class RecommenderService extends AbstractEndpointService {
         accessor = applyParam(accessor, "ws", String.valueOf(specializationWeight));
         if (outputType == OutputType.ontologies) {
             accessor = routeToCanonical(accessor, ontologies, index);
-        } else if (ontologies != null && !ontologies.isBlank()) {
+        } else if (!parseAcronyms(ontologies).isEmpty()) {
             accessor = routeOntologies(accessor, ontologies, index);
         }
         return accessor.post("input", input).get();
@@ -333,16 +343,30 @@ public class RecommenderService extends AbstractEndpointService {
         return accessor;
     }
 
-    private ApiAccessor routeToCanonical(ApiAccessor accessor, String ontologies, OntologyIndex index) {
-        Set<String> requested = new LinkedHashSet<>();
-        if (ontologies == null || ontologies.isBlank()) {
-            requested.addAll(index.canonicalByAcronym.keySet());
-        } else {
-            for (String a : ontologies.split(",")) {
-                String t = a.trim().toUpperCase();
-                if (!t.isEmpty()) requested.add(t);
+    private Set<String> parseAcronyms(String ontologies) {
+        Set<String> acronyms = new LinkedHashSet<>();
+        if (ontologies == null || ontologies.isBlank()) return acronyms;
+        for (String a : ontologies.split(",")) {
+            String t = a.trim().toUpperCase();
+            if (!t.isEmpty()) acronyms.add(t);
+        }
+        return acronyms;
+    }
+
+    private String portalsLabel(String database) {
+        Set<String> names = new LinkedHashSet<>();
+        if (database != null) {
+            for (String d : database.split(",")) {
+                String t = d.trim().toLowerCase();
+                if (!t.isEmpty()) names.add(t);
             }
         }
+        return names.isEmpty() ? "all portals" : String.join(", ", names);
+    }
+
+    private ApiAccessor routeToCanonical(ApiAccessor accessor, String ontologies, OntologyIndex index) {
+        Set<String> requested = parseAcronyms(ontologies);
+        if (requested.isEmpty()) requested.addAll(index.canonicalByAcronym.keySet());
 
         Set<String> portals = ontoPortalUtil.getOntoPortalPortals();
         Map<String, UrlConfig> updated = new LinkedHashMap<>();
@@ -366,11 +390,7 @@ public class RecommenderService extends AbstractEndpointService {
     }
 
     private ApiAccessor routeOntologies(ApiAccessor accessor, String ontologies, OntologyIndex index) {
-        Set<String> requested = new LinkedHashSet<>();
-        for (String a : ontologies.split(",")) {
-            String t = a.trim().toUpperCase();
-            if (!t.isEmpty()) requested.add(t);
-        }
+        Set<String> requested = parseAcronyms(ontologies);
 
         Set<String> portals = ontoPortalUtil.getOntoPortalPortals();
         Map<String, UrlConfig> updated = new LinkedHashMap<>();
