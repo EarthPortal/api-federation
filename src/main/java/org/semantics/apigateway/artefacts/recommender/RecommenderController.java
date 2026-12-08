@@ -10,6 +10,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import org.semantics.apigateway.model.user.User;
 import org.semantics.apigateway.service.auth.AuthService;
 import org.springframework.http.MediaType;
@@ -35,7 +36,7 @@ public class RecommenderController {
     @GetMapping(value = "/recommender")
     public Object recommend(
             @Parameter(description = "The text or keywords to analyze.", example = "soil water temperature plant growth")
-            @RequestParam String input,
+            @RequestParam @NotBlank(message = "input is required") String input,
             @Parameter(description = "Which source to query (e.g. earthportal).", example = "earthportal")
             @RequestParam String database,
             @Parameter(description = "Type of input: free text or list of keywords.")

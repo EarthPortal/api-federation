@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import org.semantics.apigateway.model.user.User;
 import org.semantics.apigateway.service.auth.AuthService;
@@ -32,7 +33,7 @@ public class AnnotatorController {
     @GetMapping(value = "/annotator")
     public Object annotate(
             @Parameter(description = "The text to annotate", example = "soil temperature and water quality")
-            @RequestParam String text,
+            @RequestParam @NotBlank(message = "text is required") String text,
             @Parameter(description = "Which source to query (e.g. earthportal).", example = "earthportal")
             @RequestParam String database,
             @Parameter(description = "Restrict to these ontology acronyms (comma-separated). Empty = all ontologies of the source.", example = "ENVTHES")
