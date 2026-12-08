@@ -38,7 +38,7 @@ public class RecommenderController {
             @Parameter(description = "The text or keywords to analyze.", example = "soil water temperature plant growth")
             @RequestParam @NotBlank(message = "input is required") String input,
             @Parameter(description = "Which source to query (e.g. earthportal).", example = "earthportal")
-            @RequestParam String database,
+            @RequestParam(required = false, defaultValue = "") String database,
             @Parameter(description = "Type of input: free text or list of keywords.")
             @RequestParam(name = "input_type", required = false, defaultValue = "text") InputType inputType,
             @Parameter(description = "Type of output: ranked ontologies or ranked ontology sets.")
@@ -79,7 +79,7 @@ public class RecommenderController {
     public Object recommendPost(
             @Valid @RequestBody RecommenderRequest request,
             @Parameter(description = "Which source to query (e.g. earthportal).", example = "earthportal")
-            @RequestParam String database,
+            @RequestParam(required = false, defaultValue = "") String database,
             @Parameter(description = "Type of input: free text or list of keywords.")
             @RequestParam(name = "input_type", required = false, defaultValue = "text") InputType inputType,
             @Parameter(description = "Type of output: ranked ontologies or ranked ontology sets.")

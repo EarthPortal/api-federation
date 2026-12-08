@@ -35,7 +35,7 @@ public class AnnotatorController {
             @Parameter(description = "The text to annotate", example = "soil temperature and water quality")
             @RequestParam @NotBlank(message = "text is required") String text,
             @Parameter(description = "Which source to query (e.g. earthportal).", example = "earthportal")
-            @RequestParam String database,
+            @RequestParam(required = false, defaultValue = "") String database,
             @Parameter(description = "Restrict to these ontology acronyms (comma-separated). Empty = all ontologies of the source.", example = "ENVTHES")
             @RequestParam(required = false, defaultValue = "") String ontologies,
             @Parameter(description = "Expand the mappings of the annotated classes.")
@@ -65,7 +65,7 @@ public class AnnotatorController {
     public Object annotatePost(
             @Valid @RequestBody AnnotatorRequest request,
             @Parameter(description = "Which source to query (e.g. earthportal).", example = "earthportal")
-            @RequestParam String database,
+            @RequestParam(required = false, defaultValue = "") String database,
             @Parameter(description = "Restrict to these ontology acronyms (comma-separated). Empty = all ontologies of the source.", example = "ENVTHES")
             @RequestParam(required = false, defaultValue = "") String ontologies,
             @Parameter(description = "Expand the mappings of the annotated classes.")
