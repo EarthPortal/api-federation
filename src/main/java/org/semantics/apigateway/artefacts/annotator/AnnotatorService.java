@@ -71,8 +71,8 @@ public class AnnotatorService extends AbstractEndpointService {
                     annotations.addAll((List<?>) collection);
                 }
             }
-            attachFoundIn(annotations, index);
-            Map<String, Object> body = buildResponse(annotations, answered, errors);
+            List<Object> results = withFoundIn(annotations, index);
+            Map<String, Object> body = buildResponse(results, answered, errors);
             if (!errors.isEmpty() && answered.isEmpty()) {
                 return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
             }
@@ -174,15 +174,17 @@ public class AnnotatorService extends AbstractEndpointService {
     }
 
     @SuppressWarnings("unchecked")
-    private void attachFoundIn(List<Object> annotations, OntologyIndex index) {
+    private List<Object> withFoundIn(List<Object> annotations, OntologyIndex index) {
+        List<Object> result = new ArrayList<>();
         for (Object obj : annotations) {
             if (!(obj instanceof Map)) continue;
-            Map<String, Object> item = (Map<String, Object>) obj;
+            Map<String, Object> item = new LinkedHashMap<>((Map<String, Object>) obj);
             String acronym = ontologyAcronym(item);
-            if (acronym == null) continue;
-            Object foundIn = index.foundInByAcronym.get(acronym.toUpperCase());
+            Object foundIn = acronym == null ? null : index.foundInByAcronym.get(acronym.toUpperCase());
             if (foundIn instanceof List) item.put("found_in", toPortalLinks((List<?>) foundIn));
+            result.add(item);
         }
+        return result;
     }
 
     @SuppressWarnings("unchecked")
