@@ -72,10 +72,13 @@ public class AnnotatorService extends AbstractEndpointService {
                 errors.add(Map.of("message", unknownMessage));
             }
             Set<String> answered = new LinkedHashSet<>();
+            Set<String> failed = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null) continue;
                 if (response.getErrorMessage() != null) {
                     addError(errors, portalError(response));
+                    String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
+                    if (portal != null) failed.add(portal);
                     continue;
                 }
                 String portal = portalNameOf(response.getUrl(), ontoPortalUtil.getOntoPortalPortals());
@@ -87,7 +90,9 @@ public class AnnotatorService extends AbstractEndpointService {
                 }
             }
             List<Object> results = withFoundIn(annotations, index);
-            Map<String, Object> body = buildResponse(results, answered, errors);
+            Set<String> counted = new LinkedHashSet<>(portalScope.portals());
+            counted.removeAll(failed);
+            Map<String, Object> body = buildResponse(results, counted, errors);
             if (!errors.isEmpty() && answered.isEmpty()) {
                 return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
             }
@@ -229,11 +234,11 @@ public class AnnotatorService extends AbstractEndpointService {
         return result;
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection, Set<String> answered, List<Map<String, Object>> errors) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> counted, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
         Map<String, Integer> counts = countByPortal(collection);
-        counts.keySet().retainAll(answered);
+        counts.keySet().retainAll(counted);
         response.put("countByPortal", counts);
         if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);

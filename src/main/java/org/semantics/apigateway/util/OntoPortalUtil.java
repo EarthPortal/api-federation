@@ -6,6 +6,7 @@ import org.semantics.apigateway.service.configuration.ConfigurationLoader;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,7 +37,7 @@ public class OntoPortalUtil {
                 .collect(Collectors.toSet());
     }
 
-    public record PortalScope(String database, List<String> problems) {}
+    public record PortalScope(String database, Set<String> portals, List<String> problems) {}
 
     public PortalScope onlyOntoPortal(String database, String endpoint) {
         List<String> portals = configurationLoader.getDatabaseConfigs().stream()
@@ -47,6 +48,7 @@ public class OntoPortalUtil {
                 .toList();
         String possible = ". Possible values: " + String.join(", ", portals);
         List<String> kept = new ArrayList<>();
+        Set<String> keptPortals = new LinkedHashSet<>();
         List<String> problems = new ArrayList<>();
         if (database != null) {
             for (String token : database.split(",")) {
@@ -57,6 +59,8 @@ public class OntoPortalUtil {
                         .anyMatch(config -> t.equalsIgnoreCase(config.getName()) || t.equalsIgnoreCase(config.getType()));
                 if (ontoPortal) {
                     kept.add(t);
+                    if (portals.contains(t.toLowerCase())) keptPortals.add(t.toLowerCase());
+                    else keptPortals.addAll(portals);
                     continue;
                 }
                 boolean otherSource = configurationLoader.getDatabaseConfigs().stream()
@@ -67,7 +71,7 @@ public class OntoPortalUtil {
         if (kept.isEmpty() && !problems.isEmpty()) {
             throw new IllegalArgumentException(String.join(" | ", problems));
         }
-        if (kept.isEmpty()) return new PortalScope(String.join(",", portals), problems);
-        return new PortalScope(String.join(",", kept), problems);
+        if (kept.isEmpty()) return new PortalScope(String.join(",", portals), new LinkedHashSet<>(portals), problems);
+        return new PortalScope(String.join(",", kept), keptPortals, problems);
     }
 }

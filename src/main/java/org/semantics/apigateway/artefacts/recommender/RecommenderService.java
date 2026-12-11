@@ -76,10 +76,13 @@ public class RecommenderService extends AbstractEndpointService {
                 errors.add(Map.of("message", unknownMessage));
             }
             Set<String> answered = new LinkedHashSet<>();
+            Set<String> failed = new LinkedHashSet<>();
             for (ApiResponse response : responses.values()) {
                 if (response == null) continue;
                 if (response.getErrorMessage() != null) {
                     addError(errors, portalError(response, scope));
+                    String portal = portalNameOf(response.getUrl(), scope);
+                    if (portal != null) failed.add(portal);
                     continue;
                 }
                 String portal = portalNameOf(response.getUrl(), scope);
@@ -94,7 +97,7 @@ public class RecommenderService extends AbstractEndpointService {
                     ? withSourcePortal(all, scope)
                     : withFoundIn(all, index);
             sortByScore(results);
-            Map<String, Object> body = buildResponse(results, scope, answered, errors);
+            Map<String, Object> body = buildResponse(results, scope, failed, errors);
             if (!errors.isEmpty() && answered.isEmpty()) {
                 return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(body);
             }
@@ -238,11 +241,12 @@ public class RecommenderService extends AbstractEndpointService {
         }
     }
 
-    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals, Set<String> answered, List<Map<String, Object>> errors) {
+    private Map<String, Object> buildResponse(List<Object> collection, Set<String> portals, Set<String> failed, List<Map<String, Object>> errors) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("totalCount", collection.size());
         Map<String, Integer> counts = countByPortal(collection, portals);
-        counts.keySet().retainAll(answered);
+        counts.keySet().retainAll(portals);
+        counts.keySet().removeAll(failed);
         response.put("countByPortal", counts);
         if (!errors.isEmpty()) response.put("errors", errors);
         response.put("collection", collection);
