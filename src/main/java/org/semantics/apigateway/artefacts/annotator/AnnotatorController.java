@@ -28,7 +28,8 @@ public class AnnotatorController {
     }
 
     @Operation(summary = "Annotate a text with concepts from the catalogue.",
-            description = "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /annotator.")
+            description = "Only OntoPortal portals are used. Empty database = all OntoPortal portals. "
+                    + "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /annotator.")
     @SecurityRequirement(name = "BearerAuth")
     @GetMapping(value = "/annotator")
     public Object annotate(
@@ -59,7 +60,8 @@ public class AnnotatorController {
     }
 
     @Operation(summary = "Annotate a long text with concepts from the catalogue.",
-            description = "Same as GET /annotator, but the text is sent in the JSON body. The other parameters stay in the URL. Use it for long texts.")
+            description = "Only OntoPortal portals are used. Empty database = all OntoPortal portals. "
+                    + "Same as GET /annotator, but the text is sent in the JSON body. The other parameters stay in the URL. Use it for long texts.")
     @SecurityRequirement(name = "BearerAuth")
     @PostMapping(value = "/annotator", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Object annotatePost(

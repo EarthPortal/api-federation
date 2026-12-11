@@ -44,11 +44,15 @@ public class AnnotatorService extends AbstractEndpointService {
     }
 
     public Object performAnnotation(String database, String text, String ontologies, boolean expandMappings, boolean excludeNumbers, boolean excludeSynonyms, boolean wholeWordOnly, boolean longestOnly, String classHierarchyMaxLevel, User currentUser) {
+        boolean allPortals = database == null || database.isBlank();
+        OntoPortalUtil.PortalScope portalScope = ontoPortalUtil.onlyOntoPortal(database, "annotator");
+        database = portalScope.database();
+        String label = allPortals ? portalsLabel(null) : portalsLabel(database);
         OntologyIndex index = buildOntologyIndex(database, currentUser, false);
         Set<String> requested = parseAcronyms(ontologies);
         Set<String> unknown = new LinkedHashSet<>(requested);
         unknown.removeAll(index.canonicalByAcronym.keySet());
-        String unknownMessage = "unknown ontologies in " + portalsLabel(database) + ": " + String.join(", ", unknown);
+        String unknownMessage = "unknown ontologies in " + label + ": " + String.join(", ", unknown);
         if (!unknown.isEmpty() && unknown.size() == requested.size() && index.catalogueErrors.isEmpty()) {
             throw new IllegalArgumentException(unknownMessage);
         }
@@ -63,6 +67,7 @@ public class AnnotatorService extends AbstractEndpointService {
             }
             List<Object> annotations = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
+            portalScope.problems().forEach(problem -> errors.add(Map.of("message", problem)));
             if (!unknown.isEmpty()) {
                 errors.add(Map.of("message", unknownMessage));
             }
