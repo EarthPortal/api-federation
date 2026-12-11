@@ -1,5 +1,6 @@
 package org.semantics.apigateway.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.AllArgsConstructor;
 import lombok.Setter;
 import org.semantics.apigateway.model.responses.ApiResponse;
@@ -10,9 +11,14 @@ import org.springframework.http.*;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.net.URL;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -27,6 +33,8 @@ import java.util.stream.Stream;
 public class ApiAccessor {
 
     private static final Pattern APIKEY_PARAM = Pattern.compile("(?i)(apikey=)[^&\\s\"]*");
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<Integer> REDIRECT_CODES = Set.of(301, 302, 303, 307, 308);
 
     private RestTemplate restTemplate;
     private Map<String, UrlConfig> urls;
@@ -67,6 +75,19 @@ public class ApiAccessor {
         return reachable.isEmpty() ? this.urls : reachable;
     }
 
+    private Map<String, ApiResponse> withSkipped(Map<String, ApiResponse> results, Map<String, UrlConfig> targets) {
+        Map<String, ApiResponse> out = new HashMap<>(results);
+        for (String url : this.urls.keySet()) {
+            if (targets.containsKey(url)) continue;
+            ApiResponse skipped = new ApiResponse();
+            skipped.setUrl(url);
+            skipped.setStatusCode(0);
+            skipped.setErrorMessage("portal not reachable (skipped after a recent failed call)");
+            out.put(url, skipped);
+        }
+        return out;
+    }
+
     @Async
     public CompletableFuture<Map<String, ApiResponse>> get() {
         return get("");
@@ -90,6 +111,7 @@ public class ApiAccessor {
                                 future -> future.join().getValue()
                         ))
                 )
+                .thenApply(results -> withSkipped(results, targets))
                 .exceptionally(e -> {
                     logger.error("Error processing results: {}", e.getMessage(), e);
                     return Collections.emptyMap();
@@ -163,6 +185,7 @@ public class ApiAccessor {
                 return result;
             } else {
                 logger.error("API {} Response Error: Status Code - {}", maskApiKey(fullUrl), response.getStatusCode());
+                result.setErrorMessage("unexpected response with status " + response.getStatusCode().value());
                 return result;
             }
         } catch (Exception e) {
@@ -170,11 +193,169 @@ public class ApiAccessor {
             if (e instanceof ResourceAccessException) {
                 markUnreachable(url);
             }
+            recordError(result, e);
             return result;
         }
     }
 
-    // Hide the apikey query parameter value so source API keys never end up in the logs
+    /**
+     * Calls every portal with POST. The text goes in the form body under the given field name
+     * ("text" for the annotator, "input" for the recommender)
+     */
+    @Async
+    public CompletableFuture<Map<String, ApiResponse>> post(String field, String text) {
+        Map<String, UrlConfig> targets = reachableUrls();
+        ForkJoinPool customThreadPool = new ForkJoinPool(Math.max(targets.size(), 1));
+
+        List<CompletableFuture<Map.Entry<String, ApiResponse>>> futures = targets.entrySet().stream()
+                .map(config -> CompletableFuture.supplyAsync(() -> callPost(config.getKey(), config.getValue(), field, text), customThreadPool)
+                        .thenApply(response -> Map.entry(config.getKey(), response))
+                )
+                .toList();
+
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .thenApply(v -> futures.stream()
+                        .collect(Collectors.toMap(
+                                future -> future.join().getKey(),
+                                future -> future.join().getValue()
+                        ))
+                )
+                .thenApply(results -> withSkipped(results, targets))
+                .exceptionally(e -> {
+                    logger.error("Error processing results: {}", e.getMessage(), e);
+                    return Collections.emptyMap();
+                });
+    }
+
+    @SuppressWarnings("unchecked")
+    public ApiResponse callPost(String url, UrlConfig urlConfig, String field, String text) {
+        ApiResponse result = new ApiResponse();
+        result.setUrl(url);
+        String endpoint = url;
+        try {
+            String fullUrl = constructUrl(url, urlConfig, "");
+            int q = fullUrl.indexOf('?');
+            endpoint = q < 0 ? fullUrl : fullUrl.substring(0, q);
+
+            String bodyText = urlConfig.caseInSensitive() ? text.toUpperCase() : text;
+            MultiValueMap<String, String> form = queryToForm(fullUrl);
+            form.add(field, bodyText);
+
+            String cacheKey = "POST " + fullUrl + " " + field + "=" + bodyText;
+            if (cacheEnabled && cacheService.exists(cacheKey)) {
+                logger.info("Cached result for POST {} (text of {} characters)", endpoint, bodyText.length());
+                return (ApiResponse) cacheService.read(cacheKey);
+            }
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+            headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+            HttpEntity<MultiValueMap<String, String>> entity = new HttpEntity<>(form, headers);
+
+            logger.info("POST {} (text of {} characters)", endpoint, bodyText.length());
+            long startTime = System.currentTimeMillis();
+
+            ResponseEntity<String> response = restTemplate.exchange(endpoint, HttpMethod.POST, entity, String.class);
+
+            if (REDIRECT_CODES.contains(response.getStatusCode().value())) {
+                URI location = response.getHeaders().getLocation();
+                URI target = location == null ? null : URI.create(endpoint).resolve(location);
+                if (target != null && sameHost(endpoint, target)) {
+                    logger.info("POST {} redirected to {}, sending the body again", endpoint, target);
+                    endpoint = target.toString();
+                    response = restTemplate.exchange(target, HttpMethod.POST, entity, String.class);
+                } else {
+                    logger.error("POST {} redirected to another host ({}), not followed", endpoint, location);
+                }
+            }
+
+            long responseTime = System.currentTimeMillis() - startTime;
+            logger.info("POST {} answered {} in {}ms", endpoint, response.getStatusCode().value(), responseTime);
+            result.setResponseTime(responseTime);
+            result.setStatusCode(response.getStatusCode().value());
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                Object body = JSON.readValue(response.getBody(), Object.class);
+                if (body instanceof List) {
+                    Map<String, Object> out = new HashMap<>();
+                    out.put("collection", body);
+                    result.setResponseBody(out);
+                } else if (body instanceof Map) {
+                    result.setResponseBody((Map<String, Object>) body);
+                }
+                cacheService.write(cacheKey, result);
+                markReachable(url);
+                return result;
+            } else {
+                logger.error("POST {} Response Error: Status Code - {}", endpoint, response.getStatusCode());
+                result.setErrorMessage("unexpected response with status " + response.getStatusCode().value());
+                return result;
+            }
+        } catch (Exception e) {
+            logger.error("An error occurred while processing the POST {}: {}", endpoint, maskApiKey(e.getMessage()));
+            if (e instanceof ResourceAccessException access && !isReadTimeout(access)) {
+                markUnreachable(url);
+            }
+            recordError(result, e);
+            return result;
+        }
+    }
+
+    private static boolean isReadTimeout(ResourceAccessException e) {
+        Throwable cause = e.getMostSpecificCause();
+        return cause instanceof SocketTimeoutException
+                && cause.getMessage() != null && cause.getMessage().toLowerCase().contains("read timed out");
+    }
+
+    private static void recordError(ApiResponse result, Exception e) {
+        if (e instanceof HttpStatusCodeException http) {
+            result.setStatusCode(http.getStatusCode().value());
+            result.setErrorMessage(portalMessage(http));
+        } else if (e instanceof ResourceAccessException access && isReadTimeout(access)) {
+            result.setStatusCode(0);
+            result.setErrorMessage("portal did not answer in time");
+        } else if (e instanceof ResourceAccessException access) {
+            result.setStatusCode(0);
+            result.setErrorMessage("portal not reachable: " + maskApiKey(access.getMostSpecificCause().getMessage()));
+        } else {
+            result.setStatusCode(0);
+            result.setErrorMessage(maskApiKey(e.getMessage()));
+        }
+    }
+
+    private static String portalMessage(HttpStatusCodeException http) {
+        try {
+            Object body = JSON.readValue(http.getResponseBodyAsString(), Object.class);
+            if (body instanceof Map<?, ?> map && map.get("errors") instanceof List<?> errors && !errors.isEmpty()) {
+                return errors.stream().map(String::valueOf).collect(Collectors.joining("; "));
+            }
+        } catch (Exception ignored) {
+        }
+        String text = http.getStatusText();
+        return text == null || text.isBlank() ? "portal error " + http.getStatusCode().value() : text;
+    }
+
+    private static MultiValueMap<String, String> queryToForm(String fullUrl) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        int q = fullUrl.indexOf('?');
+        if (q < 0) return form;
+        for (String pair : fullUrl.substring(q + 1).split("&")) {
+            if (pair.isEmpty()) continue;
+            int eq = pair.indexOf('=');
+            if (eq < 0) {
+                form.add(pair, "");
+            } else {
+                form.add(pair.substring(0, eq), pair.substring(eq + 1));
+            }
+        }
+        return form;
+    }
+
+    private static boolean sameHost(String endpoint, URI target) {
+        String host = URI.create(endpoint).getHost();
+        return host != null && host.equalsIgnoreCase(target.getHost());
+    }
+
     public static String maskApiKey(String text) {
         return text == null ? null : APIKEY_PARAM.matcher(text).replaceAll("$1***");
     }
