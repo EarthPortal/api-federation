@@ -47,12 +47,16 @@ public class RecommenderService extends AbstractEndpointService {
         if (coverageWeight + acceptanceWeight + detailWeight + specializationWeight <= 0) {
             throw new IllegalArgumentException("the sum of the weights must be greater than 0");
         }
+        boolean allPortals = database == null || database.isBlank();
+        OntoPortalUtil.PortalScope portalScope = ontoPortalUtil.onlyOntoPortal(database, "recommender");
+        database = portalScope.database();
+        String label = allPortals ? portalsLabel(null) : portalsLabel(database);
         OntologyIndex index = buildOntologyIndex(database, currentUser, false);
         Set<String> scope = scopePortals(database);
         Set<String> requested = parseAcronyms(ontologies);
         Set<String> unknown = new LinkedHashSet<>(requested);
         unknown.removeAll(index.canonicalByAcronym.keySet());
-        String unknownMessage = "unknown ontologies in " + portalsLabel(database) + ": " + String.join(", ", unknown);
+        String unknownMessage = "unknown ontologies in " + label + ": " + String.join(", ", unknown);
         if (!unknown.isEmpty() && unknown.size() == requested.size() && index.catalogueErrors.isEmpty()) {
             throw new IllegalArgumentException(unknownMessage);
         }
@@ -67,6 +71,7 @@ public class RecommenderService extends AbstractEndpointService {
             }
             List<Object> all = new ArrayList<>();
             List<Map<String, Object>> errors = new ArrayList<>(index.catalogueErrors);
+            portalScope.problems().forEach(problem -> errors.add(Map.of("message", problem)));
             if (!unknown.isEmpty()) {
                 errors.add(Map.of("message", unknownMessage));
             }

@@ -31,7 +31,8 @@ public class RecommenderController {
     }
 
     @Operation(summary = "Recommend the most relevant ontologies for a text from the catalogue.",
-            description = "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /recommender.")
+            description = "Only OntoPortal portals are used. Empty database = all OntoPortal portals. "
+                    + "The text is sent in the URL, which is limited in size. For long texts (more than ~5000 characters), use POST /recommender.")
     @SecurityRequirement(name = "BearerAuth")
     @GetMapping(value = "/recommender")
     public Object recommend(
@@ -73,7 +74,8 @@ public class RecommenderController {
     }
 
     @Operation(summary = "Recommend the most relevant ontologies for a long text from the catalogue.",
-            description = "Same as GET /recommender, but the text is sent in the JSON body. The other parameters stay in the URL. Use it for long texts.")
+            description = "Only OntoPortal portals are used. Empty database = all OntoPortal portals. "
+                    + "Same as GET /recommender, but the text is sent in the JSON body. The other parameters stay in the URL. Use it for long texts.")
     @SecurityRequirement(name = "BearerAuth")
     @PostMapping(value = "/recommender", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Object recommendPost(
